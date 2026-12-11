@@ -1,0 +1,27 @@
+# 私钥与证书（绝不提交）
+ca.key
+ca.crt
+leaf/
+*.pem
+*.p12
+
+# 抓包产物
+urls.log
+bodies/
+songs/
+*.bin
+*.mp4
+*.m4a
+*.flac
+*.lrc
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store
