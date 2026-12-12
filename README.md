@@ -13,8 +13,15 @@
 |---|---|---|---|
 | 富士山下（陈奕迅） | `富士山下.m4a` | AAC 257 kbps / 246.8 s / 7.57 MB | ffmpeg 全量解码 **0 报错** |
 | 季候风（深情版） | `季候风（深情版）.flac` | FLAC **24bit / 44.1 kHz / 1.64 Mbps** / 273.5 s / 53.6 MB | ffmpeg 全量解码 **0 报错** |
+| 一路生花 | `一路生花.m4a` | AAC **260 kbps** / 256.26 s / 7.95 MB | 从内存取密钥，全量解码 **0 报错** |
+| 诀爱（苍兰诀主题曲） | `诀爱.m4a` | AAC **260 kbps** / 189.31 s / 5.87 MB | 从内存取密钥，全量解码 **0 报错** |
 
 其中 24bit 无损档是从响应的第 4 个音质档解出来的，比 App 默认播放的“标准音质”高很多。
+
+> **两条路都能走**：中间人抓包（路线 A）适合还没上证书锁定的版本；
+> 一旦 `api3.novelfm.com` 走原生 TTNet 锁定，就用**扫内存**（路线 B）——
+> 它同时能把 App 自己的**逐字歌词**一起捞出来。
+
 
 ---
 
@@ -36,7 +43,55 @@
 
 ---
 
-## 用法
+## 路线 B：扫内存（证书锁定之后用这条）
+
+番茄的播放接口在原生层做了证书锁定，中间人抓不到响应。但播放信息解析后
+会留在进程内存里，Frida 扫一遍就能整段捞出来——**顺带能把 App 自己的逐字歌词一起拿到**。
+
+```bash
+# 1) 设备上跑 frida-server
+adb root && adb push frida-server /data/local/tmp/
+adb shell "su -c 'chmod 755 /data/local/tmp/frida-server'"
+adb shell "su -c 'nohup /data/local/tmp/frida-server -D >/dev/null 2>&1 &'"
+adb forward tcp:27042 tcp:27042
+
+# 2) 冷启动 App 并挂上 dump 脚本（会重启 App）
+python frida/run_session.py spawn --js frida/dump_playinfo.js --out ./dumps --seconds 240
+
+# 3) 在 App 里播放目标歌曲，命中后自动落盘
+#    dumps/dump_playinfo_spade_1.bin ...
+
+# 4) 下载 + 推导密钥 + 解密（自动验证解码）
+python from_dump.py dumps/dump_playinfo_spade_1.bin -o "一路生花" --song-dir ./songs
+python tools/verify_audio.py "./songs/一路生花.m4a"
+```
+
+```
+配对数 4
+  [0] 5:highest  下载 8335039 字节
+✓ 用第 0 组保存：songs/一路生花.m4a
+   aac / 44100 Hz / 2 声道 / 256.26 秒 / 8335039 字节
+```
+
+### 歌词：同一份内存里的 `lyric_text`
+
+```bash
+python frida/run_session.py spawn --js frida/scan_lyric.js --out ./dumps --seconds 240
+python extract_lyric.py "dumps/scan_lyric_*.bin" -o ./songs/一路生花.lrc --expect 海上的晚霞
+```
+
+```
+取自 scan_lyric_plain_14.bin
+  37 行 / 235.2 秒 / 逐字 469 个
+  首句: 海上的晚霞像年少的浪花
+已写入 ./songs/一路生花.lrc
+```
+
+细节见 [docs/memory-hook.md](docs/memory-hook.md) 和 [docs/lyric-format.md](docs/lyric-format.md)。
+
+---
+
+## 用法（路线 A：中间人抓包）
 
 ### 0. 依赖
 
@@ -94,9 +149,19 @@ python export.py bodies/0003_api5-sinfonlineb_novelfm_com.bin 富士山下 陈�
 | `ttdrm.py` | `spade_a → decryption_key` 派生，可单独当库用 |
 | `cenc.py` | CENC 逐样本 AES-CTR 解密 |
 | `export.py` | 一键：解密所有档位 → 挑最大 → 转封装 → 配歌词 |
+| `from_dump.py` | **内存路线**：dump → 反转义 → 配对 → 下载 → 推导密钥 → 解密 → 校验 |
+| `fanqie_lyric.py` | 番茄逐字歌词格式解析 → 增强型 LRC（`<mm:ss.xxx>字`） |
+| `extract_lyric.py` | 从内存块里挑出属于这首歌的歌词，写成 LRC（带 `[noscale:1]`） |
+| `frida/unpin.js` | Java + 原生双路去证书锁定（部分接口有效） |
+| `frida/dump_playinfo.js` | 扫内存找 `spade_a`，整段 dump 含加密信息的 8 KB |
+| `frida/scan_lyric.js` | 扫内存找 `lyric_text`（明文/转义/UTF-16 三形态） |
+| `frida/run_session.py` | 起/挂 App 并加载 hook 脚本，把内存块落盘 |
 | `tools/scan_bodies.py` | 扫描抓到的响应，列出 spade/url/时长 |
+| `tools/verify_audio.py` | 全量解码校验（密钥配错会立刻暴露） |
 | `docs/setup-android.md` | 抓包环境搭建（root、系统证书、iptables） |
 | `docs/algorithm.md` | 派生伪代码、CENC 结构、踩坑记录 |
+| `docs/memory-hook.md` | 扫内存取播放信息：原理、脚本、踩过的坑 |
+| `docs/lyric-format.md` | 歌词格式、时间轴陷阱（为什么不该拉伸）、版本匹配 |
 
 ---
 

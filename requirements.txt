@@ -1,1 +1,3 @@
 cryptography>=41
+frida>=16
+requests>=2.31

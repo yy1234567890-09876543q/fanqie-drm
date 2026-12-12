@@ -25,3 +25,9 @@ venv/
 .vscode/
 .idea/
 .DS_Store
+# 内存 dump 与解密产物
+dumps/
+*.dump
+spade_dump_*.bin
+lyric_dump_*.bin
+songs/
