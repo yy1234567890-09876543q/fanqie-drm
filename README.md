@@ -162,6 +162,11 @@ python export.py bodies/0003_api5-sinfonlineb_novelfm_com.bin 富士山下 陈�
 | `docs/algorithm.md` | 派生伪代码、CENC 结构、踩坑记录 |
 | `docs/memory-hook.md` | 扫内存取播放信息：原理、脚本、踩过的坑 |
 | `docs/lyric-format.md` | 歌词格式、时间轴陷阱（为什么不该拉伸）、版本匹配 |
+| `docs/lyric-java.md` | **Java 桥读原生逐字歌词**：LyricInfo 结构、反射踩坑、musicId 配对 |
+| `frida/lyric_java_list.js` | 列出内存里所有 LyricInfo（musicId / 行数 / 首句） |
+| `frida/lyric_java_dump.js` | 按 musicId 导出全部行 + 逐字时间戳 |
+| `lyric_java_to_lrc.py` | L/C 日志 → 增强型 LRC（逐字） |
+| `play_cache_grab.py` | 从「播放地址磁盘缓存」按 item_id 取 spade/url（最硬的配对依据） |
 
 ---
 
@@ -180,3 +185,42 @@ python export.py bodies/0003_api5-sinfonlineb_novelfm_com.bin 富士山下 陈�
 仅供安全研究与个人学习使用：验证对自有设备、自有账号、本人有权访问的内容。请勿用于传播受版权保护的内容。
 
 MIT License，见 [LICENSE](LICENSE)。
+
+---
+
+## 路线 C：Java 桥 + 播放缓存（最准，推荐）
+
+前面两条路都会「猜」：扫内存扫到的是多首歌的缓存，得靠时长/文本去配。
+现在有两条**带 id 的**路，能严格配对：
+
+```
+歌词：Frida Java 桥读 LyricInfo       → musicId = 7644169073273621528
+音源：App 的播放地址磁盘缓存            → item_id = 7644169073273621528   （同一个值）
+```
+
+### 步骤
+
+```bash
+# ① 先在番茄里切「单曲循环」（否则几十秒后自动跳歌）
+#    播放页左下角 → 单曲
+
+# ② 读歌词对象
+python frida/run_session.py attach --js frida/lyric_java_list.js --out ./dumps --seconds 15
+#    → 列出一堆 LyricInfo，找到「圆圈勾勒成指纹…」那条的 musicId
+
+# ③ 按 musicId 导出逐字歌词
+#    （lyric_java_dump.js 里调 exports.setId(musicId) 再 exports.dump()）
+
+# ④ 转 LRC
+python lyric_java_to_lrc.py lyric.log -o songs/年轮/年轮.lrc
+
+# ⑤ 从磁盘缓存拿同一 item_id 的 spade + main_url，下载解密
+adb shell "su -c 'cat /data/data/com.xs.fm/files/play_address_disk_cache/prefix_public_music/* > /sdcard/pc.bin'"
+adb pull /sdcard/pc.bin ./pc.bin
+python from_dump.py ./pc.bin -o 年轮 --song-dir ./songs
+
+# ⑥ 重封装（去掉 sinf，Windows 播放器才认）
+ffmpeg -i 年轮.m4a -c copy -movflags +faststart 年轮.ok.m4a
+```
+
+细节见 [docs/lyric-java.md](docs/lyric-java.md)。

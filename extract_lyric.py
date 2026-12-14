@@ -42,6 +42,8 @@ def main():
     ap.add_argument("dumps", nargs="+", help="dump 文件或通配符")
     ap.add_argument("-o", "--out", required=True, help="输出 LRC")
     ap.add_argument("--expect", default="", help="必须包含的关键词（挑对的那块）")
+    ap.add_argument("--duration", type=float, default=0.0,
+                    help="音频时长（秒）；给了就挑跨度最接近的那块，避免抓到别的歌的歌词")
     ap.add_argument("--noscale", action="store_true", default=True,
                     help="写入 [noscale:1]（同源歌词按原速，默认开）")
     args = ap.parse_args()
@@ -53,21 +55,27 @@ def main():
     best = None
     for f in files:
         for lines in candidates(f):
-            first = "".join(c for c, _ in lines[0][1])
-            if args.expect and args.expect not in "".join(
-                    "".join(c for c, _ in ln[1]) for ln in lines):
+            text_all = "".join("".join(c for c, _ in ln[1]) for ln in lines)
+            if args.expect and args.expect not in text_all:
                 continue
             span = FL.span_ms(lines) / 1000
-            if best is None or len(lines) > len(best[2]):
-                best = (f, first, lines, span)
-        if best:
+            if args.duration > 0:
+                # 跨度必须落在音频时长合理范围内（歌词通常比音频短一点）
+                score = abs(span - args.duration * 0.93)
+                if span > args.duration * 1.15:
+                    continue
+            else:
+                score = -len(lines)            # 没给时长就选行数最多的
+            if best is None or score < best[0]:
+                best = (score, f, "".join(c for c, _ in lines[0][1]), lines, span)
+        if best and args.duration <= 0:
             break
 
     if not best:
-        print("没找到歌词（试试换 --expect 关键词，或让 App 先播一遍）")
+        print("没找到合适的歌词（试试换 --expect，或给 --duration）")
         return 1
 
-    f, first, lines, span = best
+    _, f, first, lines, span = best
     body = FL.to_lrc(lines)
     if args.noscale:
         body = "[noscale:1]\n" + body

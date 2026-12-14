@@ -60,17 +60,34 @@ def pairs(text):
 
 
 def derive_hex_key(spade_b64):
-    """spade_a → 16 字节 hex 密钥（ttdrm.try_derive 会返回 [('hexkey', '...')]）。"""
+    """spade_a → 16 字节 hex 密钥。
+
+    兼容两种 ttdrm 接口：
+        derive_key(spade) -> (key_hex | None, 说明)
+        try_derive(spade) -> [('hexkey', '...'), ...]
+    """
     for flag in (0, 1):
-        try:
-            res = ttdrm.try_derive(spade_b64, flag=flag) or []
-        except Exception:
-            res = []
-        for item in res:
-            if isinstance(item, (tuple, list)) and len(item) == 2 and item[0] == "hexkey":
-                v = item[1].decode() if isinstance(item[1], bytes) else item[1]
-                if len(v) == 32:
-                    return v
+        # 新接口
+        fn = getattr(ttdrm, "derive_key", None)
+        if fn:
+            try:
+                key, _ = fn(spade_b64, flag=flag)
+            except Exception:
+                key = None
+            if key:
+                return key.decode() if isinstance(key, bytes) else key
+        # 旧接口
+        fn2 = getattr(ttdrm, "try_derive", None)
+        if fn2:
+            try:
+                res = fn2(spade_b64, flag=flag) or []
+            except Exception:
+                res = []
+            for item in res:
+                if isinstance(item, (tuple, list)) and len(item) == 2 and item[0] == "hexkey":
+                    v = item[1].decode() if isinstance(item[1], bytes) else item[1]
+                    if len(v) == 32:
+                        return v
     return None
 
 
@@ -112,7 +129,17 @@ def main():
         print("没找到 (main_url, spade_a) 配对 —— 确认 dump 里含 encrypt_info")
         return 1
 
-    ps.sort(key=lambda t: 0 if re.search(r"highest|higher", t[2]) else 1)
+    def _rank(gear):
+        g = gear or ""
+        if "lossless" in g:
+            return 0
+        if "highest" in g:
+            return 1
+        if "higher" in g:
+            return 2
+        return 3
+
+    ps.sort(key=lambda t: _rank(t[2]))
     os.makedirs(args.song_dir, exist_ok=True)
 
     for i, (url, spade, gear) in enumerate(ps):
@@ -142,7 +169,11 @@ def main():
         if not os.path.splitext(name)[1]:
             name += ".m4a"
         final = os.path.join(args.song_dir, name)
-        os.replace(tmp_out, final)
+        try:
+            os.replace(tmp_out, final)
+        except OSError:
+            import shutil
+            shutil.move(tmp_out, final)
         for p in (enc,):
             try:
                 os.remove(p)
@@ -151,6 +182,19 @@ def main():
         info = probe(final)
         st = (info.get("streams") or [{}])[0]
         fmt = info.get("format") or {}
+        codec = st.get("codec_name") or ""
+        # 番茄的无损档是 FLAC 装在 MP4 里，VLC 播这种会崩 —— 重封装成真 .flac
+        if codec == "flac":
+            flac_out = os.path.splitext(final)[0] + ".flac"
+            r = subprocess.run([FFMPEG, "-v", "error", "-y", "-i", final,
+                                "-c", "copy", "-f", "flac", flac_out],
+                               capture_output=True, text=True, timeout=900)
+            if r.returncode == 0 and os.path.exists(flac_out):
+                os.remove(final)
+                final = flac_out
+                info = probe(final)
+                st = (info.get("streams") or [{}])[0]
+                fmt = info.get("format") or {}
         print("✓ 用第 %d 组保存：%s" % (i, final))
         print("   %s / %.0f Hz / %s 声道 / %.2f 秒 / %s 字节" % (
             st.get("codec_name"), float(st.get("sample_rate") or 0),

@@ -88,3 +88,58 @@ python tools/verify_audio.py "./songs/一路生花.m4a"
 **frida 进程枚举失败**：某些环境下 `enumerate_processes()` 报
 `unable to find process with name 'system_server'`，但 `spawn()` 仍然可用 ——
 所以优先用 spawn 模式。
+
+---
+
+## 更稳的一条：播放地址磁盘缓存
+
+App 会把每次的播放信息**写到磁盘**：
+
+```
+/data/data/com.xs.fm/files/play_address_disk_cache/prefix_public_music/<hash>
+```
+
+一个文件里同时有 `item_id`、`duration`、`spade_a`、`main_url`、`gear_des_key`：
+
+```
+item_id   = 7644169073273621528
+duration  = 228.68
+spade_a   = nLwSx1mJEs5vgRPRaKsk+229FcFFiTnAa4wgwmqSEN9CpgqdnQ==
+main_url  = https://v3-novelfm.novelfmvod.com/...
+gear      = 5:higher
+```
+
+**它和歌词对象的 `musicId` 是同一个值** —— 这是目前最硬的配对依据。
+
+```bash
+# 取缓存（需要 root）
+adb -s 127.0.0.1:5555 shell "su -c 'cat /data/data/com.xs.fm/files/play_address_disk_cache/prefix_public_music/* > /sdcard/pc.bin'"
+adb -s 127.0.0.1:5555 pull /sdcard/pc.bin ./pc.bin
+
+# 直接喂给 from_dump.py（它会反转义、配对、下载、解密）
+python from_dump.py ./pc.bin -o 年轮 --song-dir ./songs
+```
+
+`play_cache_grab.py` 把上面两步包了一下。
+
+### 单曲循环 / OCR 以外的两个坑
+
+**① 一定要先开单曲循环**
+
+抓取那几十秒里歌放完了会自动跳下一首，内存里就变成下一首的数据了。
+在番茄播放页左下角切「单曲」再操作。
+
+**② 别用时长相等人**
+
+之前拿 `spade` 块按「时长≈目标」挑，结果挑中另一首（时长碰巧接近）。
+现在改成按 `item_id` 对：`musicId`（歌词） = `item_id`（播放缓存）。
+
+**③ 解密后的 m4a 要重封装一遍**
+
+CENC 解密只改了样本数据，`stsd` 里的 `sinf/schm/tenc` 保护声明还在，
+Windows 媒体播放器看到 `sinf` 就报 `0xC00D36C4`。重封装即可去掉：
+
+```bash
+ffmpeg -i 年轮.m4a -c copy -movflags +faststart 年轮.fixed.m4a
+# 之后 sinf/schm/tenc/senc 全部消失
+```
